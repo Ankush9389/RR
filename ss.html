@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flag Blast Quiz</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+
+<style>
+html,body{
+margin:0;
+padding:0;
+overflow:hidden;
+background:#050510;
+font-family:Arial;
+}
+
+canvas{
+display:none;
+position:absolute;
+}
+
+#questionBox{
+position:fixed;
+top:10px;
+left:50%;
+transform:translateX(-50%);
+background:#111;
+color:white;
+padding:10px 20px;
+border-radius:8px;
+border:1px solid cyan;
+z-index:9999;
+font-size:14px;
+}
+
+#notification{
+position:fixed;
+top:60px;
+left:50%;
+transform:translateX(-50%);
+background:#111;
+color:white;
+padding:10px 16px;
+border-radius:8px;
+display:flex;
+align-items:center;
+gap:10px;
+opacity:0;
+transition:0.4s;
+border:1px solid cyan;
+z-index:9999;
+font-size:14px;
+}
+
+#notification img{
+width:28px;
+height:18px;
+}
+
+#uiScreen{
+position:fixed;
+width:100%;
+height:100%;
+background:#050510;
+display:flex;
+justify-content:center;
+align-items:center;
+flex-direction:column;
+color:white;
+z-index:10000;
+}
+
+button{
+padding:12px 25px;
+margin-top:20px;
+font-size:18px;
+border:none;
+border-radius:6px;
+cursor:pointer;
+background:cyan;
+color:black;
+font-weight:bold;
+}
+</style>
+</head>
+<body>
+
+<div id="questionBox"></div>
+<div id="notification"></div>
+
+<div id="uiScreen">
+<h1>FLAG BLAST QUIZ</h1>
+<button onclick="startGame()">Start Game</button>
+</div>
+
+<script>
+const { Engine, Render, Runner, World, Bodies, Body, Composite, Events } = Matter;
+
+let engine, render, runner, world;
+let ring, bubbles=[], blastTimer;
+let round=0, score=0;
+const totalRounds=10;
+
+let eliminationSound;
+let selectedVoice;
+
+/////////////////////////////////////////////////
+// QUESTIONS
+/////////////////////////////////////////////////
+
+const questions=[
+{q:"Which country has highest military power?",a:"United States"},
+{q:"Which country has largest population?",a:"China"},
+{q:"Which country has strongest economy?",a:"United States"},
+{q:"Which country has largest army?",a:"China"},
+{q:"Which country exports most oil?",a:"Saudi Arabia"},
+{q:"Which country has highest GDP?",a:"United States"},
+{q:"Which country has biggest tech industry?",a:"United States"},
+{q:"Which country has biggest land area?",a:"China"},
+{q:"Which country has highest gold reserve?",a:"United States"},
+{q:"Which country has most satellites?",a:"United States"}
+];
+
+/////////////////////////////////////////////////
+// FLAGS
+/////////////////////////////////////////////////
+
+const flagData=[
+{code:"in",name:"India"},
+{code:"pk",name:"Pakistan"},
+{code:"lk",name:"Sri Lanka"},
+{code:"bd",name:"Bangladesh"},
+{code:"np",name:"Nepal"},
+{code:"cn",name:"China"},
+{code:"au",name:"Australia"},
+{code:"ae",name:"UAE"},
+{code:"sa",name:"Saudi Arabia"},
+{code:"us",name:"United States"},
+{code:"gb",name:"United Kingdom"},
+{code:"fr",name:"France"},
+{code:"de",name:"Germany"},
+{code:"br",name:"Brazil"}
+];
+
+/////////////////////////////////////////////////
+// VOICE
+/////////////////////////////////////////////////
+
+function loadVoice(){
+const voices=speechSynthesis.getVoices();
+selectedVoice=voices.find(v =>
+v.name.toLowerCase().includes("male") ||
+v.name.toLowerCase().includes("david") ||
+v.name.toLowerCase().includes("alex")
+);
+if(!selectedVoice && voices.length>0) selectedVoice=voices[0];
+}
+speechSynthesis.onvoiceschanged=loadVoice;
+
+function speak(text){
+if(!selectedVoice) loadVoice();
+const msg=new SpeechSynthesisUtterance(text);
+msg.voice=selectedVoice;
+msg.rate=1;
+msg.pitch=0.9;
+speechSynthesis.cancel();
+speechSynthesis.speak(msg);
+}
+
+/////////////////////////////////////////////////
+
+function startGame(){
+
+round=0;
+score=0;
+
+loadVoice();
+
+// Preload elimination sound once
+eliminationSound = new Audio("https://assets.mixkit.co/active_storage/sfx/270/270-preview.mp3");
+eliminationSound.preload="auto";
+
+// Unlock audio
+eliminationSound.play().then(()=>{
+eliminationSound.pause();
+eliminationSound.currentTime=0;
+}).catch(()=>{});
+
+document.getElementById("uiScreen").style.display="none";
+
+startRound();
+}
+
+/////////////////////////////////////////////////
+
+function startRound(){
+
+if(round>=totalRounds){
+showFinal();
+return;
+}
+
+document.getElementById("questionBox").innerText=
+"Round "+(round+1)+" / "+totalRounds+
+" — "+questions[round].q;
+
+engine=Engine.create();
+engine.gravity.y=0;
+world=engine.world;
+
+let width=window.innerWidth;
+let height=window.innerHeight;
+let centerX=width/2;
+let centerY=height/2;
+let radius=Math.min(width,height)/2.5;
+
+render=Render.create({
+element:document.body,
+engine:engine,
+options:{width,height,wireframes:false,background:"#050510"}
+});
+render.canvas.style.display="block";
+Render.run(render);
+
+runner=Runner.create();
+Runner.run(runner,engine);
+
+/////////////////////////////////////////////////
+// RING
+/////////////////////////////////////////////////
+
+let parts=[];
+let segments=200;
+let holeStart=Math.PI/2;
+let holeSize=Math.PI/12;
+
+for(let i=0;i<segments;i++){
+let angle=(Math.PI*2/segments)*i;
+if(angle>holeStart && angle<holeStart+holeSize) continue;
+
+let x=centerX+radius*Math.cos(angle);
+let y=centerY+radius*Math.sin(angle);
+
+let wall=Bodies.rectangle(x,y,14,5,{
+isStatic:true,
+restitution:1,
+friction:0
+});
+Body.setAngle(wall,angle);
+parts.push(wall);
+}
+
+ring=Composite.create();
+Composite.add(ring,parts);
+World.add(world,ring);
+
+/////////////////////////////////////////////////
+// FLAGS
+/////////////////////////////////////////////////
+
+bubbles=[];
+let bubbleRadius=Math.min(width,height)/30;
+
+for(let i=0;i<50;i++){
+let data=flagData[i%flagData.length];
+
+let bubble=Bodies.circle(
+centerX+(Math.random()*radius/2-radius/4),
+centerY+(Math.random()*radius/2-radius/4),
+bubbleRadius,
+{
+restitution:1,
+friction:0,
+frictionAir:0.001,
+render:{
+sprite:{
+texture:`https://flagcdn.com/w80/${data.code}.png`,
+xScale:bubbleRadius/40,
+yScale:bubbleRadius/40
+}
+}
+}
+);
+
+bubble.countryName=data.name;
+bubble.flagURL=`https://flagcdn.com/w80/${data.code}.png`;
+
+Body.setVelocity(bubble,{
+x:(Math.random()-0.5)*5,
+y:(Math.random()-0.5)*5
+});
+
+bubbles.push(bubble);
+}
+
+World.add(world,bubbles);
+
+/////////////////////////////////////////////////
+// BLAST
+/////////////////////////////////////////////////
+
+blastTimer=setInterval(()=>{
+bubbles.forEach(bubble=>{
+let dx=bubble.position.x-centerX;
+let dy=bubble.position.y-centerY;
+let dist=Math.sqrt(dx*dx+dy*dy);
+if(dist===0) return;
+Body.applyForce(bubble,bubble.position,{
+x:(dx/dist)*0.02,
+y:(dy/dist)*0.02
+});
+});
+},2000);
+
+/////////////////////////////////////////////////
+
+Events.on(engine,"beforeUpdate",()=>{
+
+Composite.rotate(ring,0.003,{x:centerX,y:centerY});
+
+bubbles.forEach((bubble,index)=>{
+
+// maintain minimum speed
+let speed=Math.sqrt(
+bubble.velocity.x*bubble.velocity.x+
+bubble.velocity.y*bubble.velocity.y
+);
+
+if(speed<2){
+Body.setVelocity(bubble,{
+x:(Math.random()-0.5)*4,
+y:(Math.random()-0.5)*4
+});
+}
+
+let dx=bubble.position.x-centerX;
+let dy=bubble.position.y-centerY;
+let dist=Math.sqrt(dx*dx+dy*dy);
+
+if(dist>radius+40){
+
+showNotification(bubble.flagURL,bubble.countryName);
+playEliminationSound();
+
+World.remove(world,bubble);
+bubbles.splice(index,1);
+
+if(bubbles.length===1){
+declareWinner(bubbles[0]);
+}
+}
+});
+});
+}
+
+/////////////////////////////////////////////////
+
+function playEliminationSound(){
+const sound=eliminationSound.cloneNode();
+sound.play().catch(()=>{});
+}
+
+function showNotification(flagURL,name){
+const box=document.getElementById("notification");
+box.innerHTML=`<img src="${flagURL}"> ${name} Eliminated`;
+box.style.opacity=1;
+setTimeout(()=>box.style.opacity=0,1500);
+}
+
+/////////////////////////////////////////////////
+
+function declareWinner(bubble){
+
+clearInterval(blastTimer);
+Runner.stop(runner);
+Render.stop(render);
+
+let correct=questions[round].a;
+if(bubble.countryName===correct) score++;
+
+speak(bubble.countryName+" is the winner");
+
+round++;
+
+setTimeout(()=>{
+World.clear(world);
+Engine.clear(engine);
+startRound();
+},1200);
+}
+
+/////////////////////////////////////////////////
+
+function showFinal(){
+document.getElementById("uiScreen").innerHTML=
+`<h2>Game Over</h2>
+<h3>Score: ${score} / ${totalRounds}</h3>
+<button onclick="location.reload()">Play Again</button>`;
+document.getElementById("uiScreen").style.display="flex";
+}
+</script>
+</body>
+</html>
